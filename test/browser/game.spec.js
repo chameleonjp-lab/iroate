@@ -18,11 +18,13 @@ async function setup(page,{failure=false,delay=false,storageBlocked=false,audioB
     window.__shares=[];
     window.__nativeShares=[];
     Object.defineProperty(navigator,'share',{value:async data=>window.__nativeShares.push(data.text)});
+    Object.defineProperty(navigator,'canShare',{value:()=>false});
   },{storageBlocked,audioBlocked});
   // This also covers the first request of a newly opened popup; page.route
   // alone cannot intercept that request. No X request reaches the network.
   await page.context().route('**/*',async route=>{
     const url=new URL(route.request().url());
+    if(url.protocol==='blob:') return route.continue();
     if(url.origin==='https://x.com'&&url.pathname==='/intent/tweet') {
       expect(route.request().method()).toBe('GET');
       expect(route.request().headers()['referer']).toBeUndefined();
@@ -80,20 +82,43 @@ async function captureShareLayout(page,phase,lang,testInfo) {
   }
 }
 
+async function ensureResultPng(page,selector) {
+  if(selector==='#copy-result-button') {
+    await expect(page.locator('#result-image-download')).toHaveAttribute('href',/^blob:/);
+  }
+}
 async function blockedShareFallback(page, selector) {
   await expect(page.locator('#copy-home-share, #copy-result-share')).toHaveCount(0);
   const link=page.locator(selector);
   const text=new URL(await link.getAttribute('href')).searchParams.get('text');
   const before=await page.evaluate(()=>window.__shares.length);
   const result=await page.locator('#final-time').textContent();
+  await ensureResultPng(page,selector);
   await page.evaluate(()=>{window.__originalOpen=window.open;window.open=()=>null;});
-  const dialogPromise=page.waitForEvent('dialog');
-  const tapping=link.tap();
-  const dialog=await dialogPromise;
-  expect(dialog.type()).toBe('prompt');
-  expect(dialog.defaultValue()).toBe(text);
-  await dialog.dismiss();await tapping;
-  await page.evaluate(()=>{window.open=window.__originalOpen;delete window.__originalOpen;});
+  try {
+    if(selector==='#copy-result-button') {
+      const actions=page.locator('#result-image-actions');
+      await actions.evaluate(el=>el.open=false);
+      await link.tap();
+      await expect(actions).toHaveJSProperty('open',true);
+      await expect(page.locator('#result-image-download')).toBeVisible();
+      const compose=page.locator('#result-image-intent');
+      await expect(compose).toBeVisible();
+      await expect(compose).toHaveAttribute('target','_blank');
+      await expect(compose).toHaveAttribute('rel',/noreferrer/);
+      expect(new URL(await compose.getAttribute('href')).searchParams.get('text')).toBe(text);
+      await actions.evaluate(el=>el.open=false);
+    } else {
+      const dialogPromise=page.waitForEvent('dialog');
+      const tapping=link.tap();
+      const dialog=await dialogPromise;
+      expect(dialog.type()).toBe('prompt');
+      expect(dialog.defaultValue()).toBe(text);
+      await dialog.dismiss();await tapping;
+    }
+  } finally {
+    await page.evaluate(()=>{window.open=window.__originalOpen;delete window.__originalOpen;});
+  }
   expect(await page.evaluate(()=>window.__shares.length)).toBe(before);
   await expect(page.locator('#final-time')).toHaveText(result);
 }
@@ -105,6 +130,7 @@ async function shareOnX(page,selector,{touch=false}={}) {
   await expect(link).toHaveAttribute('rel',/noreferrer/);
   const expectedText=new URL(await link.getAttribute('href')).searchParams.get('text');
   const before=await page.evaluate(()=>window.__shares.length);
+  await ensureResultPng(page,selector);
   const opened=page.waitForEvent('popup');
   if(touch) await link.tap(); else await link.click();
   const popup=await opened;
