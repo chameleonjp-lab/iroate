@@ -4,6 +4,7 @@ import {createGuestPlayCounter} from './guest-plays.js';
 import { SoundEffects } from './sound-effects.js';
 import './score-queue.js';
 import {buildXShareUrl, isPlainShareActivation, openXShare} from './x-share.js';
+import {activateResultImage, clearResultImage, prepareResultImage} from './result-image.js';
 
 const soundEffects = new SoundEffects();
 const languageSelect = document.getElementById('language-select');
@@ -114,6 +115,7 @@ let activeRankingType = "best";
 let lastRankingErrorText = "";
 
 function showScreen(screenName) {
+  if(screenName!=='result') clearResultImage();
   Object.values(screens).forEach((screen) => {
     screen.classList.remove("screen-active");
   });
@@ -671,9 +673,18 @@ function prepareResultShareOnX(event) {
     event.preventDefault();
     return;
   }
-  // Refresh synchronously before the browser follows the link, including a
-  // ranking reply that arrived after the result screen was first rendered.
-  activateShareOnX(event, copyResultButton);
+  if(!isPlainShareActivation(event)) return;
+  event.preventDefault();
+  const fullText=buildResultCopyText();
+  activateResultImage({
+    text:fullText.endsWith('\n'+PUBLIC_URL)?fullText.slice(0,-PUBLIC_URL.length-1):fullText,
+    url:PUBLIC_URL,
+    openText:()=>openXShare(fullText,{
+      openWindow:(...args)=>window.open(...args),
+      // The two explicit actions stay available if the new window was blocked.
+      onBlocked:()=>{document.getElementById('result-image-actions').open=true;}
+    })
+  });
 }
 
 function activateShareOnX(event, link) {
@@ -803,6 +814,15 @@ function renderResult() {
   else rankingSummary.hidden = true;
   renderGuestCountStatus();
   updateShareLinks();
+  if(currentScreen==='result') {
+    const pairs=[...screens.result.querySelectorAll('.result-list > div')].map(row=>({
+       label:row.querySelector('dt').textContent.trim(), value:row.querySelector('dd').textContent.trim()
+    }));
+    prepareResultImage({
+      title:t('イロアテ'), outcome:resultTitle.textContent.trim(), metrics:pairs,
+      best:bestMessage.textContent.trim(),language:getLanguage(),intentUrl:copyResultButton.href
+    });
+  }
 }
 
 for (const {id, name} of SUPPORTED_LANGUAGES) {

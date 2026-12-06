@@ -661,3 +661,9 @@ h2 { font-size: clamp(1.4rem, 7vw, 2rem); }
 
 .volume-control { display:flex; align-items:center; gap:8px; max-width:100%; }
 .volume-control input { min-height:44px; width:120px; max-width:40vw; }
+
+/* Result share keeps both actions available if X's new window is blocked. */
+.result-image-actions { margin-top: 16px; text-align: left; }
+.result-image-actions summary { min-height: 44px; padding: 10px 2px; cursor: pointer; color: var(--text); font-weight: 700; }
+.result-image-actions p { margin: 6px 0 0; }
+.result-image-actions [hidden] { display: none; }
