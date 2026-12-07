@@ -49,3 +49,36 @@ test('unavailable secure UUID generation cannot interrupt game start',()=>{
 test('mismatched guest storage key/body UUID is preserved and never sent',async()=>{const disk=storage(),raw=JSON.stringify({startId:ids[1]});disk.setItem(GUEST_PENDING_PREFIX+ids[0],raw);let count=0;await createGuestPlayCounter({storage:disk,send:async()=>count++}).retry();assert.equal(count,0);assert.equal(disk.getItem(GUEST_PENDING_PREFIX+ids[0]),raw)});
 
 test('guest UUID collision preserves existing failure or malformed raw and never sends a replacement',async()=>{for(const raw of [JSON.stringify({startId:ids[0],permanentFailure:true}),'broken']){const disk=storage();disk.setItem(GUEST_PENDING_PREFIX+ids[0],raw);let calls=0;const counter=createGuestPlayCounter({storage:disk,uuid:()=>ids[0],send:async()=>calls++});assert.equal(counter.record(),null);await counter.retry();assert.equal(calls,0);assert.equal(disk.getItem(GUEST_PENDING_PREFIX+ids[0]),raw)}});
+
+test('the actual guest RPC wrapper retries unknown acknowledgements without regenerating IDs', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { runInNewContext } = await import('node:vm');
+  const source = await readFile(new URL('../js/game.js', import.meta.url), 'utf8');
+  const start = source.indexOf('async function sendGuestStart(');
+  const stop = source.indexOf('\nfunction renderGuestCountStatus', start);
+  assert.ok(start >= 0 && stop > start);
+  for (const data of [null, { accepted:true, start_id:ids[1] },
+    { accepted:false, reason:'game_not_available' }, { accepted:false, reason:'play_rate_limited' },
+    { accepted:false, reason:'invalid_input' }, { accepted:false, reason:'start_id_conflict' }]) {
+    const disk = storage();
+    const sent = [];
+    let reply = data;
+    const send = runInNewContext(source.slice(start,stop) + '\nsendGuestStart;', {
+      GAME_SLUG:'iroate', CLIENT_VERSION:'iroate-ranking-v1', getSupabaseClient:()=>null,
+      rankingRpc:async (_client, route, args)=>{
+        assert.equal(route,'start_iroate_guest_play_v1');
+        sent.push(args.p_start_id);
+        return {data:reply};
+      },
+    });
+    const counter = createGuestPlayCounter({storage:disk,send,uuid:()=>ids[0]});
+    assert.equal(counter.record(),ids[0]);
+    await counter.retry();
+    const terminal = data?.reason === 'invalid_input' || data?.reason === 'start_id_conflict';
+    assert.equal(JSON.parse(disk.getItem(GUEST_PENDING_PREFIX + ids[0])).permanentFailure === true, terminal);
+    reply = {accepted:true,start_id:ids[0],game_slug:'iroate',client_version:'iroate-ranking-v1',play_id:ids[2]};
+    await createGuestPlayCounter({storage:disk,send}).retry();
+    assert.deepEqual(sent, terminal ? [ids[0]] : [ids[0],ids[0]]);
+    assert.equal(disk.length,terminal ? 1 : 0);
+  }
+});

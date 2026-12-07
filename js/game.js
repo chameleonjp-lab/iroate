@@ -333,7 +333,8 @@ async function sendGuestStart(startId) {
   if (data?.accepted !== true || data.start_id !== startId || data.game_slug !== GAME_SLUG || data.client_version !== CLIENT_VERSION
       || typeof data.play_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.play_id)) {
     throw Object.assign(new Error('Guest start was not acknowledged'), {
-      retryable: data?.accepted !== true && data?.reason === 'play_rate_limited'
+      // End automatic retries only on an explicit permanent rejection.
+      retryable: !(data?.accepted === false && ['invalid_input', 'start_id_conflict'].includes(data.reason))
     });
   }
 }
