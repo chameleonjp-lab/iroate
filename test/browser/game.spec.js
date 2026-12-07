@@ -7,7 +7,7 @@ const rgb = hex => `rgb(${[1,3,5].map(n=>parseInt(hex.slice(n,n+2),16)).join(', 
 
 async function setup(page,{failure=false,delay=false,storageBlocked=false,audioBlocked=false,rows=2,guestFailure=false,invalidAck=false,readFailure=false,namedRejected=false}={}) {
   const errors=[],submissions=[], pending=[],guestStarts=[],reads=[];
-  const network={guestFailure,failure};
+  const network={guestFailure,failure,invalidAck};
   page.on('pageerror',e=>errors.push(e.message));
   await page.addInitScript(({storageBlocked,audioBlocked})=>{
     if(storageBlocked) Object.defineProperty(window,'localStorage',{get(){throw new Error('blocked')}});
@@ -42,7 +42,7 @@ async function setup(page,{failure=false,delay=false,storageBlocked=false,audioB
     if(method==='start_iroate_guest_play_v1') {
       const body=route.request().postDataJSON();guestStarts.push(body);
       if(network.guestFailure)return route.fulfill({status:503,json:{message:'offline'}});
-      return route.fulfill({json:{accepted:!invalidAck,start_id:body.p_start_id,game_slug:'iroate',client_version:'iroate-ranking-v1',play_id:'30000000-0000-4000-8000-000000000001'}});
+      return route.fulfill({json:{accepted:!network.invalidAck,start_id:body.p_start_id,game_slug:'iroate',client_version:'iroate-ranking-v1',play_id:'30000000-0000-4000-8000-000000000001'}});
     }
     if(method==='submit_score_once_shared_v1') {
       const body=route.request().postDataJSON();submissions.push(body);
@@ -467,9 +467,17 @@ test('anonymous count retries the same ID after offline failure while game and r
 test('unacknowledged anonymous count and ranking read failure do not block a completed game',async({page})=>{
   const f=await setup(page,{invalidAck:true,readFailure:true});
   await start(page,{name:''});await complete(page,'en');
-  await expect(page.locator('#guest-count-status')).toHaveText('The play count could not be recorded.');
+  await expect(page.locator('#guest-count-status')).toHaveText('The play count will be retried when the connection returns.');
   await expect(page.locator('#ranking-read-status')).toHaveText('Could not load the leaderboard.');
   await expect(page.locator('#retry-button')).toBeEnabled();
+  expect(f.guestStarts).toHaveLength(1);
+  const id=f.guestStarts[0].p_start_id;
+  expect(await page.evaluate(id=>JSON.parse(localStorage.getItem('iroate.guest-start.v1.'+id)),id)).toEqual({startId:id});
+  f.network.invalidAck=false;
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await expect(page.locator('#guest-count-status')).toHaveText('Play count recorded.');
+  expect(f.guestStarts.map(start=>start.p_start_id)).toEqual([id,id]);
+  expect(await page.evaluate(id=>localStorage.getItem('iroate.guest-start.v1.'+id),id)).toBeNull();
   expect(f.submissions).toHaveLength(0);expect(f.errors).toEqual([]);
 });
 
