@@ -26,13 +26,13 @@ export function getLanguageLocale(language) {
 
 export function languageFromLocale(locale) {
   if (typeof locale !== 'string') return null;
-  const tag = locale.trim().toLowerCase().replaceAll('_', '-');
-  const parts = tag.split('-');
-  const base = parts[0];
+  let parsed;
+  try { parsed = new Intl.Locale(locale.trim().replaceAll('_', '-')); }
+  catch { return null; }
+  const base = parsed.language;
   if (base === 'zh') {
-    if (parts.includes('hant')) return 'zh-Hant';
-    if (parts.includes('hans')) return 'zh-Hans';
-    return parts.some((part) => ['tw', 'hk', 'mo'].includes(part)) ? 'zh-Hant' : 'zh-Hans';
+    if (parsed.script) return parsed.script === 'Hant' ? 'zh-Hant' : 'zh-Hans';
+    return ['TW', 'HK', 'MO'].includes(parsed.region) ? 'zh-Hant' : 'zh-Hans';
   }
   if (base === 'pt') return 'pt-BR';
   return isSupportedLanguage(base) ? base : null;
