@@ -59,3 +59,13 @@ test('saved language wins; locale detection matches Sainome; unknown values are 
   assert.equal(translate('unknown', {}, '__proto__'), 'unknown');
   assert.ok(colorName('red','xx'));
 });
+
+test('initial language uses the real Chinese script, not private-use subtags', () => {
+  assert.equal(languageFromLocale("zh-Hans-CN-x-hant"), "zh-Hans");
+  assert.equal(languageFromLocale("zh-x-mo"), "zh-Hans");
+  assert.equal(languageFromLocale("zh-Hant-HK-x-hans"), "zh-Hant");
+  assert.equal(languageFromLocale("zh_HK"), "zh-Hant");
+  assert.equal(languageFromLocale("pt-PT"), "pt-BR");
+  assert.equal(languageFromLocale("zh--HK"), null);
+  assert.equal(languageFromLocale("fr-CA"), "fr");
+});
