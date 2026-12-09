@@ -93,11 +93,11 @@ export function createLabStartCapture() {
             ? await receiver.durable("iroate", args)
             : receiver("iroate", args);
           if (ok === true) {
-            waitForLabStarts.delete(id);
             if (backedUp) await withLabBackup(false,"readwrite",async store=>{
               const current=await askLabBackup(store.get(id));
               if (current?.raw===row.raw) await askLabBackup(store.delete(id));
             });
+            waitForLabStarts.delete(id);
           }
         } catch (_) { /* Keep this receipt without blocking other starts. */ }
       }
@@ -125,6 +125,8 @@ export function createLabStartCapture() {
     }).catch(()=>false);
     waitForLabStarts.set(id, {time,saved,raw,backup});
     void flushCapturedLabStarts();
+    // A new start is also a retry opportunity for a previous backup scan.
+    void restoreLabBackup().then(()=>flushCapturedLabStarts());
   }
   async function restorePendingPlayStarts() {
     if (location.origin !== labOfficialOrigin) return;

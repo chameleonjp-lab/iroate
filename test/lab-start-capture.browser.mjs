@@ -94,6 +94,15 @@ try {
  const saved=JSON.parse(rows[0].raw);assert.equal(saved.time,at+172800000);
  assert.notEqual(saved.id,disk.id);
  assert.equal(sent.length,1);
+ await both.evaluate(()=>new Promise((resolve,reject)=>{
+   const open=indexedDB.open('iroate-pre-client-start-v1');
+   open.onerror=()=>reject(open.error);
+   open.onsuccess=()=>{
+     const db=open.result,tx=db.transaction('starts','readwrite');
+     tx.objectStore('starts').put({id:'00000000-0000-4000-8000-000000000001',raw:'{incomplete'},'00000000-0000-4000-8000-000000000001');
+     tx.oncomplete=()=>{db.close();resolve();};tx.onabort=()=>{db.close();reject(tx.error);};
+   };
+ }));
  await both.close();
  blocked=false;
  const last=await c.newPage();await last.goto(root+'/iroate/?deny&later');
@@ -101,7 +110,8 @@ try {
  assert.deepEqual(sent.map(x=>x.p_play_id),[disk.id,saved.id]);
  await last.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
  await new Promise(r=>setTimeout(r,200));
- assert.deepEqual(await readBackup(last),[],'only the durably adopted game copy is removed');
+ assert.deepEqual(await readBackup(last),[{id:'00000000-0000-4000-8000-000000000001',raw:'{incomplete'}],
+  'the unreadable record remains and cannot block an independent valid receipt');
  assert.equal(sent.length,2);
  console.log('Chromium: failed asset and denied localStorage recovered with original UUID through real IndexedDB; no external traffic.');
 }finally{await client.close();}
