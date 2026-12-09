@@ -13,12 +13,12 @@ const start=Date.parse('2026-12-09T14:59:59Z');
 const id='11111111-1111-4111-8111-111111111111';
 const same='chameleonjp-lab:play-start:v1:'+id;
 const tick=()=>new Promise(r=>setImmediate(r));
-function harness({storage,loadFixture,origin='https://chameleonjp-lab.github.io',online=true,playerName=''}){
+function harness({storage,loadFixture,origin='https://chameleonjp-lab.github.io',online=true,playerName='',guestId='unchanged-guest'}){
  const listen=new Map(),ctx={Date:{now:()=>start},location:{origin},navigator:{onLine:online},
   window:{addEventListener:(k,f)=>listen.set(k,f)},document:{addEventListener(){},visibilityState:'visible'},
   crypto:{randomUUID:()=>id},localStorage:storage,loadFixture,performance:{now:()=>10},
   createGameQuestions:()=>[], renderQuestion(){}, showScreen(){}, soundEffects:{play(){}},
-  updateTimer(){}, requestAnimationFrame:()=>1,currentPlayerName:playerName,guestPlays:{record:()=>{ctx.guestCalls++;return 'unchanged-guest';}},guestCalls:0};
+  updateTimer(){}, requestAnimationFrame:()=>1,currentPlayerName:playerName,guestPlays:{record:()=>{ctx.guestCalls++;return guestId;}},guestCalls:0};
  runInNewContext(code+'\nconst labStartCapture={record:recordLabStart};\n'+hook+'\nthis.begin=startGameAfterCountdown;',ctx);
  return {ctx,listen};
 }
@@ -101,4 +101,24 @@ test('an altered local receipt never overwrites a different time in the same key
  release();await tick();
  assert.deepEqual(calls,[]);
  assert.equal(disk.getItem(same),alternate);
+});
+
+test('one anonymous start carries the same UUID into both existing receipt paths',async()=>{
+ const guestId='22222222-2222-4222-8222-222222222222';
+ const disk=memory(),seen=[];
+ const h=harness({storage:disk,guestId,loadFixture:async()=>supported((slug,row)=>{seen.push([slug,row.id]);return true;})});
+ h.ctx.begin(7); await tick();
+ assert.equal(h.ctx.guestStartId,guestId);
+ assert.equal(h.ctx.guestCalls,1);
+ assert.equal(disk.getItem(same),null);
+ assert.deepEqual(JSON.parse(disk.getItem('chameleonjp-lab:play-start:v1:'+guestId)),{id:guestId,slug:'iroate',time:start});
+ assert.deepEqual(seen,[['iroate',guestId]]);
+});
+test('a named game still uses the existing common receipt path only',async()=>{
+ const disk=memory(),seen=[];
+ const h=harness({storage:disk,playerName:'Fixture',loadFixture:async()=>supported((slug,row)=>{seen.push([slug,row.id]);return true;})});
+ h.ctx.guestStartId='22222222-2222-4222-8222-222222222222';
+ h.ctx.begin(7); await tick();
+ assert.equal(h.ctx.guestCalls,0);
+ assert.deepEqual(seen,[['iroate',id]]);
 });

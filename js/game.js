@@ -534,12 +534,12 @@ function startGameAfterCountdown() {
   startTime = performance.now();
   soundEffects.play("start");
   timerFrameId = requestAnimationFrame(updateTimer);
-  labStartCapture.record();
-
+  const startedAt = Date.now();
   if (!currentPlayerName) {
     guestStartId = guestPlays.record();
     if (!guestStartId) guestCountStatus = 'failed';
   }
+  labStartCapture.record(currentPlayerName ? undefined : guestStartId, startedAt);
 }
 
 function flashWrong() {
