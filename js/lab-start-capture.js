@@ -104,9 +104,10 @@ export function createLabStartCapture() {
     }).catch(() => {}).finally(() => { replayLabStarts = undefined; });
     return replayLabStarts;
   }
-  function recordLabStart() {
+  function recordLabStart(guestStartId, time = Date.now()) {
     if (location.origin !== labOfficialOrigin) return;
-    const id = globalThis.crypto?.randomUUID?.(), time = Date.now();
+    // Retain the old routes; only reconcile the identity of a new guest start.
+    const id = labIdValid.test(guestStartId ?? "") ? guestStartId : globalThis.crypto?.randomUUID?.();
     if (!labIdValid.test(id??"") ||
         !Number.isSafeInteger(time) || time < 0) return;
     const row = {id, slug:"iroate", time};
