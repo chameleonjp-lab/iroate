@@ -41,10 +41,10 @@ try {
      import {createGuestPlayCounter} from '/fixture-guest.js';
      const flags=new URLSearchParams(location.search);
      Date.now=()=>${at}+(flags.has('deny')?172800000:0)+(flags.has('later')?61000:0)+(flags.has('second')?259200000:0);
-     if(flags.has('deny')){
+     if(flags.has('deny') || flags.has('denyGuest')){
        const original=Storage.prototype.setItem;
        Storage.prototype.setItem=function(k,v){
-         if(k.startsWith('chameleonjp-lab:play-start')) throw new DOMException('denied','QuotaExceededError');
+         if((flags.has('deny') && k.startsWith('chameleonjp-lab:play-start')) || (flags.has('denyGuest') && k.startsWith('iroate.guest-start.v1.'))) throw new DOMException('denied','QuotaExceededError');
          return original.call(this,k,v);
        };
      }
@@ -150,5 +150,43 @@ try {
  assert.equal(guestSent.length,2);assert.deepEqual(guestSent[1],guestSent[0]);
  assert.deepEqual(sent.map(x=>x.p_play_id),[disk.id,saved.id,guestId]);
  await retry.evaluate(()=>retryGuest());assert.equal(guestSent.length,2);
- console.log('Chromium: both existing anonymous paths recovered the same UUID; lost asset, denied localStorage, and retry were isolated.');
+
+ await retry.close();
+ blocked=true;guestDown=true;
+ const inverse=await c.newPage();
+ await inverse.goto(root+'/iroate/?anonymous&deny&denyGuest&second');
+ await inverse.waitForFunction(()=>window.startTheFixture);
+ await inverse.evaluate(()=>startTheFixture());
+ for(let i=0;i<60&&guestSent.length<3;i++) await new Promise(r=>setTimeout(r,30));
+ assert.equal(guestSent.length,3);
+ const inverseId=guestSent[2].p_start_id;
+ let inverseSaved=[];
+ for(let i=0;i<60&&!inverseSaved.length;i++) {
+   inverseSaved=(await readBackup(inverse)).filter(r=>r.id===inverseId);
+   if(!inverseSaved.length)await new Promise(r=>setTimeout(r,30));
+ }
+ assert.equal(inverseSaved.length,1);
+ const inverseTime=JSON.parse(inverseSaved[0].raw).time;
+ assert.equal(inverseTime,at+172800000+259200000);
+ assert.equal(new Date(inverseTime+9*3600000).toISOString().slice(0,10),'2026-12-14');
+ assert.equal(await inverse.evaluate(k=>localStorage.getItem(k),'iroate.guest-start.v1.'+inverseId),null);
+ await inverse.close();
+ blocked=false;guestDown=false;
+ const inverseReopen=await c.newPage();
+ await inverseReopen.goto(root+'/iroate/?anonymous&deny&second&later');
+ await inverseReopen.waitForFunction(()=>window.retryGuest);
+ for(let i=0;i<85&&sent.length<4;i++)await new Promise(r=>setTimeout(r,40));
+ await inverseReopen.evaluate(()=>retryGuest());
+ assert.equal(guestSent.length,4,'dedicated receipt must retry after close');
+ assert.deepEqual(guestSent[3],guestSent[2]);
+ await inverseReopen.evaluate(()=>retryGuest());assert.equal(guestSent.length,4);
+ await inverseReopen.close();
+ const acknowledged=await c.newPage();
+ await acknowledged.goto(root+'/iroate/?anonymous&second&later');
+ await acknowledged.waitForFunction(()=>window.retryGuest);
+ await acknowledged.evaluate(()=>retryGuest());
+ assert.equal(guestSent.length,4,'accepted dedicated receipt must not reappear on a second reopen');
+ assert.deepEqual(sent.filter(r=>r.p_play_id===inverseId),[{p_play_id:inverseId,p_game_slug:'iroate'}]);
+ console.log('iroate inverse case: one matching UUID reached each mock receiver and original JST date retained before legacy handoff');
+  console.log('Chromium: both existing anonymous paths recovered the same UUID; lost asset, denied localStorage, and retry were isolated.');
 }finally{await client.close();}
