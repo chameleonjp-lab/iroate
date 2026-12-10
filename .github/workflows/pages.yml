@@ -31,6 +31,15 @@ jobs:
       - run: npm run verify:pages
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run test:browser
+      - name: Verify anonymous receipt recovery with pinned Lab files
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture_dir="$(mktemp -d "$RUNNER_TEMP/lab-start.XXXXXX")"
+          base=https://raw.githubusercontent.com/chameleonjp-lab/chameleonjp_lab/12edea942ae1ca71b6de1d8d082217d500fb1d54
+          curl --fail --silent --show-error --max-time 30 "$base/play-start.js" -o "$fixture_dir/play-start.js"
+          curl --fail --silent --show-error --max-time 30 "$base/play-start-backup.mjs" -o "$fixture_dir/play-start-backup.mjs"
+          FIXTURE_LAB_PLAY_START="$fixture_dir/play-start.js" FIXTURE_LAB_PLAY_BACKUP="$fixture_dir/play-start-backup.mjs" node test/lab-start-capture.browser.mjs
       - name: Retain mock-only sharing screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -10,7 +10,7 @@ const hook=game.slice(game.indexOf('function startGameAfterCountdown()'),game.in
 const lab=await readFile(process.env.FIXTURE_LAB_PLAY_START,'utf8');
 const backup=await readFile(process.env.FIXTURE_LAB_PLAY_BACKUP,'utf8');
 assert.equal(createHash('sha256').update(lab).digest('hex'),'987ae1e467983999223a622865c4a8c4d2b36fce11c7df3a9d7641ee6eac21de');
-assert.equal(createHash('sha256').update(backup).digest('hex'),'b95c34eabd87197fe8a906b636b831086715a5c5a8b8b6f808cf239d44fef680');
+assert.equal(createHash('sha256').update(backup).digest('hex'),'33bc11e5ea939270e989b6e961da596c5caf64ec70effa67534c1b01d56b9f9f');
 const root='https://chameleonjp-lab.github.io';
 const at=Date.parse('2026-12-09T14:59:59Z');
 const sent=[],guestSent=[];
