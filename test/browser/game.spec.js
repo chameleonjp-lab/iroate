@@ -42,7 +42,7 @@ async function setup(page,{failure=false,delay=false,storageBlocked=false,audioB
     const method=url.pathname.split('/').pop();
     if(method==='start_iroate_guest_play_v1') {
       const body=route.request().postDataJSON();guestStarts.push(body);
-      if(network.guestFailure)return route.fulfill({status:503,json:{message:'offline'}});
+      if(network.guestFailure)return route.fulfill({status:503,headers:{'Retry-After':'600','Access-Control-Expose-Headers':'Retry-After'},contentType:'text/html',body:'<html>busy</html>'});
       return route.fulfill({json:{accepted:!network.invalidAck,start_id:body.p_start_id,game_slug:'iroate',client_version:'iroate-ranking-v1',play_id:'30000000-0000-4000-8000-000000000001'}});
     }
     if(method==='submit_score_once_shared_v1') {
@@ -465,8 +465,10 @@ test('anonymous count retries the same ID after offline failure while game and r
   await page.clock.fastForward(250);
   expect(f.guestStarts).toHaveLength(1);
   const remaining=await page.evaluate(id=>JSON.parse(localStorage.getItem('iroate.guest-start.v1.'+id)).retryAt-Date.now(),id);
-  expect(remaining).toBeGreaterThan(0);
-  await page.clock.fastForward(remaining+100);
+  expect(remaining).toBeGreaterThan(590000);
+  await page.clock.fastForward(300000);
+  expect(f.guestStarts).toHaveLength(1);
+  await page.clock.fastForward(remaining-300000+100);
   await expect(page.locator('#guest-count-status')).toHaveText('Play count recorded.');
   expect(f.guestStarts).toHaveLength(2);
   expect(f.guestStarts[0].p_start_id).toBe(f.guestStarts[1].p_start_id);

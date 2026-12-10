@@ -18,13 +18,38 @@ let guestStartId = null;
 let scorePlay = null;
 let guestCountStatus = "counting";
 
-// Bound fetch and a deadline preserve Safari compatibility. Score writes are
-// retried with immutable receipt IDs; anonymous starts keep their separate queue.
+// Track congestion hints by this guest RPC's signal, not shared mutable state.
+const guestRetryHints = new WeakMap();
+function trackGuestRetryAfter(boundFetch) {
+  return async (input, init) => {
+    const response = await boundFetch(input, init);
+    const hint = guestRetryHints.get(init?.signal);
+    if (hint && (response.status === 429 || response.status === 503)) {
+      const raw = response.headers.get('Retry-After')?.trim() ?? '';
+      const delay = /^\d+$/.test(raw) ? Number(raw)*1000 : Date.parse(raw)-Date.now();
+      if (Number.isFinite(delay) && delay >= 0) hint.ms = delay;
+    }
+    return response;
+  };
+}
+
+// Preserve the deadline and leave normal scores and ranking reads untouched.
 async function rankingRpc(client, name, parameters) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
-  try { return await client.rpc(name, parameters).abortSignal(controller.signal); }
-  finally { clearTimeout(timeout); }
+  const hint = name === 'start_iroate_guest_play_v1' ? {} : null;
+  if (hint) guestRetryHints.set(controller.signal, hint);
+  try {
+    const result = await client.rpc(name, parameters).abortSignal(controller.signal);
+    if (result?.error && Number.isFinite(hint?.ms)) {
+      throw Object.assign(new Error(result.error.message || 'Guest start temporarily unavailable'),
+        {retryAfterMs:hint.ms});
+    }
+    return result;
+  } finally {
+    if (hint) guestRetryHints.delete(controller.signal);
+    clearTimeout(timeout);
+  }
 }
 
 const BEST_TIME_STORAGE_KEY = "iroAteBestTime";
@@ -174,7 +199,7 @@ function getSupabaseClient() {
     throw new Error("Supabase publishable key is not set");
   }
 
-  supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {global:{fetch:globalThis.fetch.bind(globalThis)}});
+  supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {global:{fetch:trackGuestRetryAfter(globalThis.fetch.bind(globalThis))}});
   return supabaseClient;
 }
 

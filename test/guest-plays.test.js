@@ -139,3 +139,20 @@ test('temporary cooldown stays quiet offline; permanent rejection leaves no auto
   assert.equal(timer,undefined);
   assert.equal(JSON.parse(saved.getItem(GUEST_PENDING_PREFIX+ids[0])).permanentFailure,true);
 });
+
+test('Retry-After is scoped to the failing guest RPC and does not affect concurrent ranking responses', async()=>{
+ const {readFile}=await import('node:fs/promises'),{runInNewContext}=await import('node:vm');
+ const source=await readFile(new URL('../js/game.js',import.meta.url),'utf8');
+ const start=source.indexOf('const guestRetryHints'),stop=source.indexOf('const BEST_TIME_STORAGE_KEY',start);
+ const time=Date.parse('2026-12-10T14:59:55Z');
+ const {rpc,wrap}=runInNewContext(source.slice(start,stop)+';({rpc:rankingRpc,wrap:trackGuestRetryAfter});',{
+  AbortController,setTimeout,clearTimeout,Date:{now:()=>time,parse:Date.parse}
+ });
+ const load=wrap(async path=>({
+  status:503,headers:{get:()=>path==='start_iroate_guest_play_v1'?'Thu, 10 Dec 2026 15:10:00 GMT':'3600'}
+ }));
+ const client={rpc(path){return{async abortSignal(signal){await load(path,{signal});return {data:null,error:{message:path}};}}}};
+ const [guest,ranking]=await Promise.allSettled([rpc(client,'start_iroate_guest_play_v1',{}),rpc(client,'get_best_score_ranking',{})]);
+ assert.equal(guest.status,'rejected');assert.equal(guest.reason.retryAfterMs,605000);
+ assert.equal(ranking.status,'fulfilled');assert.equal(ranking.value.error.message,'get_best_score_ranking');
+});

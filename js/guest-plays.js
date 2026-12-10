@@ -45,7 +45,7 @@ export function createGuestPlayCounter({storage=defaultStorage(),send,uuid=()=>c
     } catch {return [];}
   }
   let pending=read(),inFlight=null,followUp=false,timer,disposed=false;
-  const minRetry=15000,maxRetry=300000;
+  const minRetry=15000,maxRetry=300000,maxServerRetry=86400000;
   function cancelTimer() {
     if(timer!==undefined)host?.clearTimeout?.(timer);
     timer=undefined;
@@ -59,7 +59,7 @@ export function createGuestPlayCounter({storage=defaultStorage(),send,uuid=()=>c
   }
   function admittedAt(row) {
     const deadline=row.retryAt,time=now();
-    return Number.isSafeInteger(deadline)&&deadline>time&&deadline<=time+maxRetry?deadline:0;
+    return Number.isSafeInteger(deadline)&&deadline>time&&deadline<=time+maxServerRetry?deadline:0;
   }
   function merge(row) {
     const existing=pending.find(p=>p.startId===row.startId);
@@ -112,10 +112,12 @@ export function createGuestPlayCounter({storage=defaultStorage(),send,uuid=()=>c
             if(host){
               const previous=Number.isSafeInteger(row.retryDelay)&&row.retryDelay>=minRetry&&row.retryDelay<=maxRetry?row.retryDelay:0;
               row.retryDelay=Math.min(previous?previous*2:minRetry,maxRetry);
-              row.retryAt=now()+row.retryDelay;
+              const hinted=Number.isFinite(error?.retryAfterMs)?Math.ceil(error.retryAfterMs):0;
+              const delay=Math.max(row.retryDelay,Math.min(maxServerRetry,hinted));
+              row.retryAt=now()+delay;
               persist(row);
               await writes;
-              schedule(row.retryDelay);
+              schedule(delay);
             }
             return;
           }
