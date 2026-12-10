@@ -350,7 +350,7 @@ function renderGuestCountStatus() {
     failed:'プレイ回数を記録できませんでした。'
   }[guestCountStatus]);
 }
-const guestPlays = createGuestPlayCounter({send:sendGuestStart,onStatus(id,status) {
+const guestPlays = createGuestPlayCounter({host:window,send:sendGuestStart,onStatus(id,status) {
   if (id !== guestStartId) return;
   guestCountStatus = status;
   renderGuestCountStatus();

@@ -35,7 +35,7 @@ async function backupAccess(mode, action, create = false) {
   } finally { db?.close(); }
 }
 
-export function createGuestPlayCounter({storage=defaultStorage(),send,uuid=()=>crypto.randomUUID(),onStatus=()=>{}}) {
+export function createGuestPlayCounter({storage=defaultStorage(),send,uuid=()=>crypto.randomUUID(),onStatus=()=>{},host,now=()=>Date.now()}) {
   function read() {
     try {
       return Array.from({length:storage?.length??0},(_,i)=>storage.key(i))
@@ -44,7 +44,34 @@ export function createGuestPlayCounter({storage=defaultStorage(),send,uuid=()=>c
         }).filter(row=>row && validUuid(row.startId) && (row.permanentFailure===undefined || typeof row.permanentFailure==='boolean'));
     } catch {return [];}
   }
-  let pending=read(),inFlight=null,followUp=false;
+  let pending=read(),inFlight=null,followUp=false,timer,disposed=false;
+  const minRetry=15000,maxRetry=300000;
+  function cancelTimer() {
+    if(timer!==undefined)host?.clearTimeout?.(timer);
+    timer=undefined;
+  }
+  function schedule(delay) {
+    if(!host||disposed||host.navigator?.onLine===false||timer!==undefined)return;
+    timer=host.setTimeout(()=>{
+      timer=undefined;
+      void retry();
+    },delay);
+  }
+  function admittedAt(row) {
+    const deadline=row.retryAt,time=now();
+    return Number.isSafeInteger(deadline)&&deadline>time&&deadline<=time+maxRetry?deadline:0;
+  }
+  function merge(row) {
+    const existing=pending.find(p=>p.startId===row.startId);
+    if(!existing)pending.push(row);
+    else {
+      if(row.permanentFailure===true)existing.permanentFailure=true;
+      if(admittedAt(row)>admittedAt(existing)) {
+        existing.retryAt=row.retryAt;
+        existing.retryDelay=row.retryDelay;
+      }
+    }
+  }
   let writes=Promise.resolve();
   function persist(row, terminal=false) {
     const key=GUEST_PENDING_PREFIX+row.startId, saved={...row}, json=JSON.stringify(saved);
@@ -55,19 +82,24 @@ export function createGuestPlayCounter({storage=defaultStorage(),send,uuid=()=>c
   function forget(id) {try {storage?.removeItem(GUEST_PENDING_PREFIX+id);}catch{/* A lost ACK is deduplicated server-side. */}}
   function retry() {
     if(inFlight)return inFlight;
-    for(const row of read()) if(!pending.some(p=>p.startId===row.startId))pending.push(row);
+    if(disposed||host?.navigator?.onLine===false)return Promise.resolve();
+    for(const row of read()) merge(row);
     inFlight=(async()=>{
       await writes;
       const recovered=await backupAccess('readonly',store=>store.getAll()) ?? [];
       for(const row of recovered) {
         if(!validUuid(row?.startId) || ![undefined,true,false].includes(row.permanentFailure))continue;
-        const existing=pending.find(item=>item.startId===row.startId);
-        if(!existing)pending.push(row);
-        else if(row.permanentFailure===true)existing.permanentFailure=true;
+        merge(row);
       }
       for(;;) {
         const row=pending.find(p=>!p.permanentFailure);
-        if(!row)return;
+        if(!row){cancelTimer();return;}
+        if(disposed||host?.navigator?.onLine===false)return;
+        if(host){
+          const deadline=pending.reduce((latest,item)=>item.permanentFailure?latest:Math.max(latest,admittedAt(item)),0);
+          if(deadline>now()){schedule(deadline-now());return;}
+          cancelTimer();
+        }
         try {
           onStatus(row.startId,'counting');
           await send(row.startId);
@@ -76,7 +108,17 @@ export function createGuestPlayCounter({storage=defaultStorage(),send,uuid=()=>c
           onStatus(row.startId,'counted');
         } catch(error) {
           onStatus(row.startId,'pending');
-          if(error?.retryable !== false)return;
+          if(error?.retryable !== false){
+            if(host){
+              const previous=Number.isSafeInteger(row.retryDelay)&&row.retryDelay>=minRetry&&row.retryDelay<=maxRetry?row.retryDelay:0;
+              row.retryDelay=Math.min(previous?previous*2:minRetry,maxRetry);
+              row.retryAt=now()+row.retryDelay;
+              persist(row);
+              await writes;
+              schedule(row.retryDelay);
+            }
+            return;
+          }
           row.permanentFailure=true;persist(row,true);await writes;
           onStatus(row.startId,'failed');
         }
@@ -89,6 +131,7 @@ export function createGuestPlayCounter({storage=defaultStorage(),send,uuid=()=>c
   }
   return {
     record() {
+      if(disposed)return null;
       let startId;
       try {startId=uuid();} catch {return null;}
       if(!validUuid(startId))return null;
@@ -100,6 +143,7 @@ export function createGuestPlayCounter({storage=defaultStorage(),send,uuid=()=>c
       void retry();
       return startId;
     },
-    retry
+    retry,
+    dispose(){disposed=true;cancelTimer();}
   };
 }
