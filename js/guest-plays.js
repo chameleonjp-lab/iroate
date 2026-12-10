@@ -17,7 +17,10 @@ async function backupAccess(mode, action, create = false) {
       const request = idb.open(backupName, 1);
       let blocked = false;
       request.onblocked = () => { blocked = true; reject(new Error('Guest backup database is blocked')); };
-      request.onupgradeneeded = () => request.result.createObjectStore('pending', {keyPath:'startId'});
+      request.onupgradeneeded = () => {
+        if (!create) request.transaction.abort();
+        else request.result.createObjectStore('pending', {keyPath:'startId'});
+      };
       request.onerror = () => reject(request.error);
       request.onsuccess = () => { if (blocked) request.result.close(); else resolve(request.result); };
     });
