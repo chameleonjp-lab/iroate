@@ -11,8 +11,8 @@ async function backupAccess(mode, action, create = false) {
   try {
     const idb = globalThis.indexedDB;
     if (!idb) return;
-    if (!create && typeof idb.databases === 'function'
-        && !(await idb.databases()).some(entry => entry.name === backupName)) return;
+    // Probe the known database only. Listing every database can be denied
+    // even when the known database remains readable.
     db = await new Promise((resolve, reject) => {
       const request = idb.open(backupName, 1);
       let blocked = false, missing = false;
