@@ -15,22 +15,24 @@ async function backupAccess(mode, action, create = false) {
         && !(await idb.databases()).some(entry => entry.name === backupName)) return;
     db = await new Promise((resolve, reject) => {
       const request = idb.open(backupName, 1);
-      let blocked = false;
+      let blocked = false, missing = false;
       request.onblocked = () => { blocked = true; reject(new Error('Guest backup database is blocked')); };
       request.onupgradeneeded = () => {
-        if (!create) request.transaction.abort();
+        if (!create) { missing = true; request.transaction.abort(); }
         else request.result.createObjectStore('pending', {keyPath:'startId'});
       };
-      request.onerror = () => reject(request.error);
+      request.onerror = () => missing ? resolve(null) : reject(request.error);
       request.onsuccess = () => { if (blocked) request.result.close(); else resolve(request.result); };
     });
+    if (!db) return;
     return await new Promise((resolve, reject) => {
       const transaction = db.transaction('pending', mode);
       const request = action(transaction.objectStore('pending'));
       transaction.oncomplete = () => resolve(request.result);
       transaction.onabort = transaction.onerror = () => reject(transaction.error);
     });
-  } catch {
+  } catch (error) {
+    if (mode === 'readonly') throw error;
     // If both stores are unavailable the in-memory copy remains retryable in this tab.
   } finally { db?.close(); }
 }
@@ -45,6 +47,7 @@ export function createGuestPlayCounter({storage=defaultStorage(),send,uuid=()=>c
     } catch {return [];}
   }
   let pending=read(),inFlight=null,followUp=false,timer,disposed=false;
+  let readRetryAt=0, readFailures=0;
   const minRetry=15000,maxRetry=300000,maxServerRetry=86400000;
   function cancelTimer() {
     if(timer!==undefined)host?.clearTimeout?.(timer);
@@ -83,10 +86,23 @@ export function createGuestPlayCounter({storage=defaultStorage(),send,uuid=()=>c
   function retry() {
     if(inFlight)return inFlight;
     if(disposed||host?.navigator?.onLine===false)return Promise.resolve();
+    if(host&&now()<readRetryAt){schedule(readRetryAt-now());return Promise.resolve();}
     for(const row of read()) merge(row);
     inFlight=(async()=>{
       await writes;
-      const recovered=await backupAccess('readonly',store=>store.getAll()) ?? [];
+      let recovered;
+      try {
+        recovered=await backupAccess('readonly',store=>store.getAll()) ?? [];
+        readRetryAt=0;readFailures=0;
+      } catch {
+        // An unreadable backup could hold a later server cooldown. Do not
+        // send even a readable local receipt until that deadline is known.
+        const delay=Math.min(minRetry*2**readFailures,maxRetry);
+        readFailures=Math.min(readFailures+1,5);
+        readRetryAt=now()+delay;
+        schedule(delay);
+        return;
+      }
       for(const row of recovered) {
         if(!validUuid(row?.startId) || ![undefined,true,false].includes(row.permanentFailure))continue;
         merge(row);
