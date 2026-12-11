@@ -38,6 +38,8 @@ test('temporary backup denial cannot bypass a persisted Retry-After',async({brow
   const cold=await receiver.evaluate(async initial=>{
    const {createGuestPlayCounter}=await import('/guest-plays.js');
    const native=window.indexedDB;
+   // Some storage policies deny enumeration but allow opening a known store.
+   Object.defineProperty(native,'databases',{configurable:true,value:async()=>{throw new DOMException('fixture blocks enumeration','SecurityError');}});
    window.blockRead=true;
    Object.defineProperty(window,'indexedDB',{configurable:true,get(){
     if(window.blockRead)throw new DOMException('fixture read denial','SecurityError');
@@ -75,4 +77,31 @@ test('temporary backup denial cannot bypass a persisted Retry-After',async({brow
   }),[]);
   assert.deepEqual(unexpected,[]);
   await context.close();
+});
+
+test('checking without a previous game does not create an empty database',async({browser})=>{
+  const ctx=await browser.newContext({serviceWorkers:'block'});
+  const body=await readFile(new URL('../../js/guest-plays.js',import.meta.url),'utf8');
+  await ctx.route('**/*',r=>{
+    const u=new URL(r.request().url());
+    if(u.origin===origin&&u.pathname==='/guest-plays.js')return r.fulfill({contentType:'text/javascript',body});
+    if(u.origin===origin&&u.pathname==='/')return r.fulfill({contentType:'text/html',body:'<!doctype html>'});
+    return r.abort();
+  });
+  const page=await ctx.newPage();
+  await page.goto(origin);
+  assert.deepEqual(await page.evaluate(async(name)=>{
+    const {createGuestPlayCounter}=await import('/guest-plays.js');
+    const sent=[],timers=[];
+    await createGuestPlayCounter({host:{setTimeout(_fn,ms){timers.push(ms);return 1;}},send:async id=>sent.push(id)}).retry();
+    const created=typeof indexedDB.databases==='function'?(await indexedDB.databases()).some(db=>db.name===name):await new Promise((resolve,reject)=>{
+      const req=indexedDB.open(name,1);
+      let absent=false;
+      req.onupgradeneeded=()=>{absent=true;req.transaction.abort();};
+      req.onerror=()=>absent?resolve(false):reject(req.error);
+      req.onsuccess=()=>{req.result.close();resolve(true);};
+    });
+    return {sent,timers,created};
+  },name),{sent:[],timers:[],created:false});
+  await ctx.close();
 });
