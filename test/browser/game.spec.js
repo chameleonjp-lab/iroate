@@ -20,6 +20,7 @@ async function setup(page,{failure=false,delay=false,storageBlocked=false,audioB
     Object.defineProperty(navigator,'share',{value:async data=>window.__nativeShares.push(data.text)});
     Object.defineProperty(navigator,'canShare',{value:()=>false});
   },{storageBlocked,audioBlocked});
+  await page.context().routeWebSocket('**/*', socket=>socket.close());
   // This also covers the first request of a newly opened popup; page.route
   // alone cannot intercept that request. No X request reaches the network.
   await page.context().route('**/*',async route=>{
@@ -41,7 +42,7 @@ async function setup(page,{failure=false,delay=false,storageBlocked=false,audioB
     const method=url.pathname.split('/').pop();
     if(method==='start_iroate_guest_play_v1') {
       const body=route.request().postDataJSON();guestStarts.push(body);
-      if(network.guestFailure)return route.fulfill({status:503,json:{message:'offline'}});
+      if(network.guestFailure)return route.fulfill({status:503,headers:{'Retry-After':'600','Access-Control-Expose-Headers':'Retry-After'},contentType:'text/html',body:'<html>busy</html>'});
       return route.fulfill({json:{accepted:!network.invalidAck,start_id:body.p_start_id,game_slug:'iroate',client_version:'iroate-ranking-v1',play_id:'30000000-0000-4000-8000-000000000001'}});
     }
     if(method==='submit_score_once_shared_v1') {
@@ -450,14 +451,24 @@ test('anonymous clear never submits a score; clearing saved name opts out on lat
 });
 
 test('anonymous count retries the same ID after offline failure while game and result stay usable',async({page})=>{
+  await page.clock.install();
   const f=await setup(page,{guestFailure:true});
   await start(page,{name:''});
   await expect.poll(()=>f.guestStarts.length).toBe(1);
   await page.locator('#retire-button').click();
   await expect(page.locator('#guest-count-status')).toHaveText('The play count will be retried when the connection returns.');
   await expect(page.locator('#retry-button')).toBeEnabled();
+  const id=f.guestStarts[0].p_start_id;
   f.network.guestFailure=false;
+  // A connectivity event cannot bypass an active backoff; the timer alone resumes delivery.
   await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await page.clock.fastForward(250);
+  expect(f.guestStarts).toHaveLength(1);
+  const remaining=await page.evaluate(id=>JSON.parse(localStorage.getItem('iroate.guest-start.v1.'+id)).retryAt-Date.now(),id);
+  expect(remaining).toBeGreaterThan(590000);
+  await page.clock.fastForward(300000);
+  expect(f.guestStarts).toHaveLength(1);
+  await page.clock.fastForward(remaining-300000+100);
   await expect(page.locator('#guest-count-status')).toHaveText('Play count recorded.');
   expect(f.guestStarts).toHaveLength(2);
   expect(f.guestStarts[0].p_start_id).toBe(f.guestStarts[1].p_start_id);
@@ -465,6 +476,7 @@ test('anonymous count retries the same ID after offline failure while game and r
 });
 
 test('unacknowledged anonymous count and ranking read failure do not block a completed game',async({page})=>{
+  await page.clock.install();
   const f=await setup(page,{invalidAck:true,readFailure:true});
   await start(page,{name:''});await complete(page,'en');
   await expect(page.locator('#guest-count-status')).toHaveText('The play count will be retried when the connection returns.');
@@ -472,9 +484,15 @@ test('unacknowledged anonymous count and ranking read failure do not block a com
   await expect(page.locator('#retry-button')).toBeEnabled();
   expect(f.guestStarts).toHaveLength(1);
   const id=f.guestStarts[0].p_start_id;
-  expect(await page.evaluate(id=>JSON.parse(localStorage.getItem('iroate.guest-start.v1.'+id)),id)).toEqual({startId:id});
+  expect(await page.evaluate(id=>JSON.parse(localStorage.getItem('iroate.guest-start.v1.'+id)),id)).toMatchObject({startId:id,retryDelay:15000});
   f.network.invalidAck=false;
+  // A connectivity event cannot bypass an active backoff; the timer alone resumes delivery.
   await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await page.clock.fastForward(250);
+  expect(f.guestStarts).toHaveLength(1);
+  const remaining=await page.evaluate(id=>JSON.parse(localStorage.getItem('iroate.guest-start.v1.'+id)).retryAt-Date.now(),id);
+  expect(remaining).toBeGreaterThan(0);
+  await page.clock.fastForward(remaining+100);
   await expect(page.locator('#guest-count-status')).toHaveText('Play count recorded.');
   expect(f.guestStarts.map(start=>start.p_start_id)).toEqual([id,id]);
   expect(await page.evaluate(id=>localStorage.getItem('iroate.guest-start.v1.'+id),id)).toBeNull();

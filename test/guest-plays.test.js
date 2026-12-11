@@ -82,3 +82,77 @@ test('the actual guest RPC wrapper retries unknown acknowledgements without rege
     assert.equal(disk.length,terminal ? 1 : 0);
   }
 });
+
+test('temporary failures defer old and new starts and reopen keeps the same deadline and UUIDs', async()=>{
+  let time=1000, timerNum=0, available=false, index=0;
+  const saved=storage(), scheduled=new Map(), calls=[];
+  const host={
+    navigator:{onLine:true},
+    setTimeout(fn, delay){const key=++timerNum;scheduled.set(key,{fn,at:time+delay});return key;},
+    clearTimeout(key){scheduled.delete(key);}
+  };
+  const make=()=>createGuestPlayCounter({storage:saved,host,now:()=>time,uuid:()=>ids[index++],send:async id=>{
+    calls.push(id);
+    if(!available)throw Error('503');
+  }});
+  const first=make();
+  first.record();await first.retry();
+  assert.deepEqual(calls,[ids[0]]);
+  assert.equal([...scheduled.values()][0]?.at,16000,'temporary failure must arm a retry');
+  first.record();await first.retry();
+  assert.deepEqual(calls,[ids[0]],'a new start must not jump the backoff');
+  first.dispose();
+  const second=make();
+  await second.retry();
+  assert.deepEqual(calls,[ids[0]],'reopen before the deadline must not send');
+  const [token,wake]=[...scheduled][0];
+  time=wake.at;scheduled.delete(token);wake.fn();
+  await second.retry();
+  assert.deepEqual(calls,[ids[0],ids[0]]);
+  assert.equal([...scheduled.values()][0]?.at,46000,'the second failure doubles the delay');
+  available=true;
+  const [token2,wake2]=[...scheduled][0];
+  time=wake2.at;scheduled.delete(token2);wake2.fn();
+  await second.retry();
+  assert.deepEqual(calls,[ids[0],ids[0],ids[0],ids[1]]);
+  assert.equal(saved.length,0);
+  assert.equal(scheduled.size,0);
+});
+
+test('temporary cooldown stays quiet offline; permanent rejection leaves no automatic retry', async()=>{
+  let time=1000, calls=0, timer;
+  const saved=storage();
+  const host={navigator:{onLine:true},setTimeout(fn,delay){timer={fn,delay};return 1;},clearTimeout(){timer=undefined;}};
+  const counter=createGuestPlayCounter({host,now:()=>time,storage:saved,uuid:()=>ids[0],send:async()=>{
+    calls++;
+    if(calls===1)throw Error('network');
+    throw Object.assign(Error('explicit conflict'),{retryable:false});
+  }});
+  counter.record();await counter.retry();
+  const wake=timer.fn;
+  timer=undefined;time+=15000;host.navigator.onLine=false;wake();await counter.retry();
+  assert.equal(calls,1);
+  assert.equal(timer,undefined);
+  host.navigator.onLine=true;
+  await counter.retry();await counter.retry();
+  assert.equal(calls,2);
+  assert.equal(timer,undefined);
+  assert.equal(JSON.parse(saved.getItem(GUEST_PENDING_PREFIX+ids[0])).permanentFailure,true);
+});
+
+test('Retry-After is scoped to the failing guest RPC and does not affect concurrent ranking responses', async()=>{
+ const {readFile}=await import('node:fs/promises'),{runInNewContext}=await import('node:vm');
+ const source=await readFile(new URL('../js/game.js',import.meta.url),'utf8');
+ const start=source.indexOf('const guestRetryHints'),stop=source.indexOf('const BEST_TIME_STORAGE_KEY',start);
+ const time=Date.parse('2026-12-10T14:59:55Z');
+ const {rpc,wrap}=runInNewContext(source.slice(start,stop)+';({rpc:rankingRpc,wrap:trackGuestRetryAfter});',{
+  AbortController,setTimeout,clearTimeout,Date:{now:()=>time,parse:Date.parse}
+ });
+ const load=wrap(async path=>({
+  status:503,headers:{get:()=>path==='start_iroate_guest_play_v1'?'Thu, 10 Dec 2026 15:10:00 GMT':'3600'}
+ }));
+ const client={rpc(path){return{async abortSignal(signal){await load(path,{signal});return {data:null,error:{message:path}};}}}};
+ const [guest,ranking]=await Promise.allSettled([rpc(client,'start_iroate_guest_play_v1',{}),rpc(client,'get_best_score_ranking',{})]);
+ assert.equal(guest.status,'rejected');assert.equal(guest.reason.retryAfterMs,605000);
+ assert.equal(ranking.status,'fulfilled');assert.equal(ranking.value.error.message,'get_best_score_ranking');
+});
