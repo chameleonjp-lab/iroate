@@ -6,7 +6,7 @@ export function createLabStartCapture() {
   let replayLabStarts;
   const waitForLabStarts = new Map();
   const labStartPrefix = "chameleonjp-lab:play-start:v1:";
-  const labOfficialOrigin = "https://chameleonjp-lab.github.io";
+  const labOfficialOrigins = ["https://chameleonjp-lab.github.io", "https://chameleonjp.com"];
   const labBackupDb = "iroate-pre-client-start-v1";
   const labIdValid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   let scanningLabBackup;
@@ -55,7 +55,7 @@ export function createLabStartCapture() {
   function loadPlayCounter() {
     if (playCounter) return playCounter;
     const attempt = playCounterAttempts;
-    const url = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js"
+    const url = (globalThis.location?.origin === "https://chameleonjp.com" ? "https://chameleonjp.com/chameleonjp_lab/play-start.js" : "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js")
       + (attempt ? "?iroate-reopen=" + attempt : "");
     return playCounter = import(/* @vite-ignore */ url).catch((error) => {
       playCounter = undefined;
@@ -105,7 +105,7 @@ export function createLabStartCapture() {
     return replayLabStarts;
   }
   function recordLabStart(guestStartId, time = Date.now()) {
-    if (location.origin !== labOfficialOrigin) return;
+    if (!labOfficialOrigins.includes(location.origin)) return;
     // Retain the old routes; only reconcile the identity of a new guest start.
     const id = labIdValid.test(guestStartId ?? "") ? guestStartId : globalThis.crypto?.randomUUID?.();
     if (!labIdValid.test(id??"") ||
@@ -130,7 +130,7 @@ export function createLabStartCapture() {
     void restoreLabBackup().then(()=>flushCapturedLabStarts());
   }
   async function restorePendingPlayStarts() {
-    if (location.origin !== labOfficialOrigin) return;
+    if (!labOfficialOrigins.includes(location.origin)) return;
     await restoreLabBackup();
     if (navigator.onLine === false) return;
     if (waitForLabStarts.size) return flushCapturedLabStarts();
