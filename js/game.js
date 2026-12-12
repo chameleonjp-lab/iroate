@@ -58,7 +58,8 @@ const SUPABASE_URL = "https://mlpnjgezrnhdxsxolyzj.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_drzcy0v97knU6FgjqSgBHw_0A9XPdFM";
 const GAME_SLUG = "iroate";
 const CLIENT_VERSION = "iroate-ranking-v1";
-const PUBLIC_URL = "https://chameleonjp-lab.github.io/iroate/";
+const PUBLIC_URL = globalThis.location?.origin === "https://chameleonjp.com"
+  ? "https://chameleonjp.com/iroate/" : "https://chameleonjp-lab.github.io/iroate/";
 const scoreQueue = globalThis.CommonScoreQueue.createScoreQueue({
   gameSlug: GAME_SLUG,
   scoreOrder: 'asc',
