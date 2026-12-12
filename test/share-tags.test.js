@@ -13,3 +13,16 @@ for(const {id} of SUPPORTED_LANGUAGES)test(id+': home/clear/retire share has two
   const text=context.buildShareText(lines);assert.equal(text.split('#イロアテ').length-1,1);assert.equal(text.split('#ゲーム制作').length-1,1);assert.equal(text.split(publicUrl).length-1,1);assert.ok(text.endsWith(publicUrl));assert.ok(weight(text)<=280,id+' '+weight(text));for(const line of lines)assert.ok(text.includes(line));
  }
 });
+
+test('both public origins share a clean URL for home and results, excluding preview sites', () => {
+ const declaration=readFileSync(new URL('../js/game.js',import.meta.url),'utf8').match(/const PUBLIC_URL = [^;]+;/)[0];
+ for (const origin of ['https://chameleonjp.com','https://chameleonjp-lab.github.io','https://chameleonjp.com.example','http://localhost:4000']) {
+  const expected=origin==='https://chameleonjp.com' ? origin+'/iroate/' : publicUrl;
+  const context=vm.createContext({location:{origin,href:origin+'/iroate/?private=1'},t:s=>s,TOTAL_QUESTIONS:20});
+  vm.runInContext(declaration+'\n'+source,context);
+  for (const expr of ['buildShareText()', 'buildShareText(["test result"])']) {
+   const text=vm.runInContext(expr,context);
+   assert.deepEqual(text.match(/https?:\/\/\S+/gu),[expected]);
+  }
+ }
+});
