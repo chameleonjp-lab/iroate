@@ -13,12 +13,12 @@ const start=Date.parse('2026-12-09T14:59:59Z');
 const id='11111111-1111-4111-8111-111111111111';
 const same='chameleonjp-lab:play-start:v1:'+id;
 const tick=()=>new Promise(r=>setImmediate(r));
-function harness({storage,loadFixture,origin='https://chameleonjp-lab.github.io',online=true,playerName='',guestId='unchanged-guest'}){
+function harness({storage,loadFixture,origin='https://chameleonjp-lab.github.io',online=true,playerName='',guestId='unchanged-guest',io={}}){
  const listen=new Map(),ctx={Date:{now:()=>start},location:{origin},navigator:{onLine:online},
   window:{addEventListener:(k,f)=>listen.set(k,f)},document:{addEventListener(){},visibilityState:'visible'},
   crypto:{randomUUID:()=>id},localStorage:storage,loadFixture,performance:{now:()=>10},
   createGameQuestions:()=>[], renderQuestion(){}, showScreen(){}, soundEffects:{play(){}},
-  updateTimer(){}, requestAnimationFrame:()=>1,currentPlayerName:playerName,guestPlays:{record:()=>{ctx.guestCalls++;return guestId;}},guestCalls:0};
+  updateTimer(){}, requestAnimationFrame:()=>1,currentPlayerName:playerName,guestPlays:{record:()=>{ctx.guestCalls++;return guestId;}},guestCalls:0,...io};
  runInNewContext(code+'\nconst labStartCapture={record:recordLabStart};\n'+hook+'\nthis.begin=startGameAfterCountdown;',ctx);
  return {ctx,listen};
 }
@@ -121,4 +121,25 @@ test('a named game still uses the existing common receipt path only',async()=>{
  h.ctx.begin(7); await tick();
  assert.equal(h.ctx.guestCalls,0);
  assert.deepEqual(seen,[['iroate',id]]);
+});
+
+for(const scenario of ['timer','pagehide','backup pending','duplicate start'])test('preserves same original guest receipt offline: '+scenario,()=>{
+ let ready=false,seq=0,loads=0;
+ const disk=memory(),timers=new Map();
+ const storage={
+  getItem(k){if(!ready)throw Error('offline storage');return disk.getItem(k);},
+  setItem(k,v){if(!ready)throw Error('offline storage');disk.setItem(k,v);}
+ };
+ const h=harness({storage,online:false,guestId:id,loadFixture:async()=>{loads++;throw Error('offline');},io:{
+  indexedDB:scenario==='backup pending'?{open:()=>({})}:undefined,
+  setTimeout(fn){timers.set(++seq,fn);return seq;},clearTimeout:n=>timers.delete(n)
+ }});
+ h.ctx.recordLabStart(id,start);
+ if(scenario==='duplicate start')h.ctx.recordLabStart(id,start+1000);
+ assert.equal(disk.rows.size,0);
+ ready=true;
+ if(scenario==='pagehide')h.listen.get('pagehide')();
+ else for(const [n,fn] of [...timers]){timers.delete(n);fn();}
+ assert.deepEqual(JSON.parse(disk.getItem(same)),{id,slug:'iroate',time:start});
+ assert.equal(timers.size,0);assert.equal(loads,0);
 });
