@@ -188,5 +188,33 @@ try {
  assert.equal(guestSent.length,4,'accepted dedicated receipt must not reappear on a second reopen');
  assert.deepEqual(sent.filter(r=>r.p_play_id===inverseId),[{p_play_id:inverseId,p_game_slug:'iroate'}]);
  console.log('iroate inverse case: one matching UUID reached each mock receiver and original JST date retained before legacy handoff');
+ const local=await client.newContext({serviceWorkers:'block'});
+ let external=0;
+ await local.route('**/*',r=>r.request().url()===root+'/iroate/offline-fixture'
+  ? r.fulfill({body:'<!doctype html><title>Isolated recovery</title>',contentType:'text/html'})
+  : (external++,r.abort()));
+ const localPage=await local.newPage();await localPage.goto(root+'/iroate/offline-fixture');
+ const kept=await localPage.evaluate(({code,at})=>{
+  let allow=false,imports=0,next=0;
+  const scheduled=new Map();
+  const storage={getItem(key){if(!allow)throw Error('denied');return localStorage.getItem(key);},
+   setItem(key,value){if(!allow)throw Error('denied');return localStorage.setItem(key,value);}};
+  const env={indexedDB:{open(){return {};}},
+   setTimeout(fn){scheduled.set(++next,fn);return next;},clearTimeout(n){scheduled.delete(n);}};
+  const make=new Function('localStorage','navigator','globalThis','raise',code.replace('import(/* @vite-ignore */ url)','raise(url)')+';return recordLabStart;');
+  const record=make(storage,{onLine:false},env,()=>{imports++;throw Error('offline');});
+  const id='11111111-1111-4111-8111-111111111111',key='chameleonjp-lab:play-start:v1:'+id;
+  record(id,at);record(id,at+3000);
+  const before=localStorage.getItem(key);allow=true;
+  if(scheduled.size!==1)throw Error('storage recovery timer not armed');
+  for(const [n,fn] of [...scheduled]){scheduled.delete(n);fn();}
+  return {key,before,saved:JSON.parse(localStorage.getItem(key)),imports};
+ },{code:app,at});
+ assert.equal(kept.before,null);
+ assert.deepEqual(kept.saved,{id:'11111111-1111-4111-8111-111111111111',slug:'iroate',time:at});
+ assert.equal(kept.imports,0);await localPage.close();
+ const reopenedLocal=await local.newPage();await reopenedLocal.goto(root+'/iroate/offline-fixture');
+ assert.deepEqual(await reopenedLocal.evaluate(k=>JSON.parse(localStorage.getItem(k)),kept.key),kept.saved);
+ assert.equal(external,0);await local.close();
   console.log('Chromium: both existing anonymous paths recovered the same UUID; lost asset, denied localStorage, and retry were isolated.');
 }finally{await client.close();}
