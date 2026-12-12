@@ -10,6 +10,7 @@ export function createLabStartCapture() {
   const labBackupDb = "iroate-pre-client-start-v1";
   const labIdValid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   let scanningLabBackup;
+  let storageTimer, storageDelay=1000;
   const askLabBackup = request => new Promise((resolve,reject) => {
     request.onsuccess=()=>resolve(request.result);
     request.onerror=()=>reject(request.error);
@@ -76,7 +77,7 @@ export function createLabStartCapture() {
       }
       for (const [id, row] of waitForLabStarts) {
         const backedUp=await row.backup;
-        if (backedUp === "conflict") continue;
+        if (row.conflict || backedUp === "conflict") continue;
         try {
           if (row.saved) {
             const stored=localStorage.getItem(labStartPrefix + id);
@@ -101,36 +102,66 @@ export function createLabStartCapture() {
           }
         } catch (_) { /* Keep this receipt without blocking other starts. */ }
       }
-    }).catch(() => {}).finally(() => { replayLabStarts = undefined; });
+    }).catch(() => {}).finally(() => { replayLabStarts = undefined; armLabStorage(); });
     return replayLabStarts;
+  }
+  function armLabStorage(){
+    if (![...waitForLabStarts.values()].some(row=>row.volatile&&!row.saved&&!row.backedUp&&!row.conflict)) {
+      if(storageTimer!==undefined)globalThis.clearTimeout?.(storageTimer);
+      storageTimer=undefined;storageDelay=1000;return;
+    }
+    if(storageTimer!==undefined||typeof globalThis.setTimeout!=="function")return;
+    storageTimer=globalThis.setTimeout(()=>{
+      storageTimer=undefined;storageDelay=Math.min(60000,storageDelay*2);
+      recoverLocalLabStarts(true);
+    },storageDelay);
+  }
+  function saveLabStartToBackup(id,row){
+    if(row.backup||row.conflict)return;
+    const probe=withLabBackup(true,"readwrite",async store=>{
+      const prior=await askLabBackup(store.get(id));
+      if(prior)return prior.raw===row.raw?true:"conflict";
+      await askLabBackup(store.add({id,raw:row.raw},id));
+      return true;
+    }).catch(()=>false);
+    row.backup=probe;
+    void probe.then(result=>{
+      if(result==="conflict")row.conflict=true;
+      else if(result)row.backedUp=true;
+      else if(row.backup===probe)row.backup=undefined;
+      armLabStorage();
+    });
+  }
+  function recoverLocalLabStarts(useBackup){
+    for(const [id,row] of waitForLabStarts){
+      if(!row.volatile||row.saved||row.backedUp||row.conflict)continue;
+      const key=labStartPrefix+id;
+      try{
+        const prior=localStorage.getItem(key);
+        if(prior!==null&&prior!==row.raw){row.conflict=true;continue;}
+        if(prior===null)localStorage.setItem(key,row.raw);
+        row.saved=localStorage.getItem(key)===row.raw;
+      } catch (_) { /* Pending data remains in memory for a later attempt. */ }
+      if(!row.saved&&useBackup)saveLabStartToBackup(id,row);
+    }
+    armLabStorage();
   }
   function recordLabStart(guestStartId, time = Date.now()) {
     if (!labOfficialOrigins.includes(location.origin)) return;
     // Retain the old routes; only reconcile the identity of a new guest start.
     const id = labIdValid.test(guestStartId ?? "") ? guestStartId : globalThis.crypto?.randomUUID?.();
-    if (!labIdValid.test(id??"") ||
-        !Number.isSafeInteger(time) || time < 0) return;
-    const row = {id, slug:"iroate", time};
-    const key = labStartPrefix + id, raw = JSON.stringify(row);
-    let saved = false;
-    try {
-      if (localStorage.getItem(key) !== null) return;
-      localStorage.setItem(key, raw);
-      saved = localStorage.getItem(key) === raw;
-    } catch (_) { /* Durable module handoff can still work if localStorage is denied. */ }
-    const backup=saved?undefined:withLabBackup(true,"readwrite",async store=>{
-      const prior=await askLabBackup(store.get(id));
-      if (prior) return prior.raw===raw ? true : "conflict";
-      await askLabBackup(store.add({id,raw},id));
-      return true;
-    }).catch(()=>false);
-    waitForLabStarts.set(id, {time,saved,raw,backup});
+    if (!labIdValid.test(id??"") || !Number.isSafeInteger(time) || time < 0 || waitForLabStarts.has(id)) return;
+    const raw=JSON.stringify({id,slug:"iroate",time}),key=labStartPrefix+id;
+    try{if(localStorage.getItem(key)!==null)return;}catch(_){}
+    waitForLabStarts.set(id,{time,saved:false,raw,volatile:true});
+    recoverLocalLabStarts(true);
     void flushCapturedLabStarts();
     // A new start is also a retry opportunity for a previous backup scan.
     void restoreLabBackup().then(()=>flushCapturedLabStarts());
   }
   async function restorePendingPlayStarts() {
     if (!labOfficialOrigins.includes(location.origin)) return;
+    recoverLocalLabStarts(true);
     await restoreLabBackup();
     if (navigator.onLine === false) return;
     if (waitForLabStarts.size) return flushCapturedLabStarts();
@@ -146,6 +177,7 @@ export function createLabStartCapture() {
   }
   restorePendingPlayStarts();
   window.addEventListener("online", restorePendingPlayStarts);
+  window.addEventListener("pagehide",()=>recoverLocalLabStarts(false));
   window.addEventListener("pageshow", event => { if (event.persisted) void restorePendingPlayStarts(); });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") restorePendingPlayStarts();
