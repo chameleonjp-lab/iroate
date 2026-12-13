@@ -502,7 +502,8 @@ function renderQuestion() {
 function startGame() {
   roundLanguage = getLanguage();
   guestStartId = null;
-  guestCountStatus = "counting";
+  // record() reports pending before it returns the ID; only the sender knows when a request actually starts.
+  guestCountStatus = "pending";
   resultState = null;
   renderColorButtons();
   stopTimer();
