@@ -482,6 +482,7 @@ function stopTimer() {
 }
 
 function clearCountdown() {
+  waitingRound = null;
   if (countdownTimeoutId !== null) {
     clearTimeout(countdownTimeoutId);
     countdownTimeoutId = null;
@@ -501,7 +502,8 @@ function renderQuestion() {
 function startGame() {
   roundLanguage = getLanguage();
   guestStartId = null;
-  guestCountStatus = "counting";
+  // record() reports pending before it returns the ID; only the sender knows when a request actually starts.
+  guestCountStatus = "pending";
   resultState = null;
   renderColorButtons();
   stopTimer();
@@ -526,18 +528,30 @@ function startGame() {
   startCountdown();
 }
 
+let waitingRound = null;
+let pageAway = false;
+
+function showFirstQuestionWhenVisible() {
+  if (waitingRound !== roundId || currentScreen !== 'countdown' || pageAway || document.hidden) return;
+  waitingRound = null;
+  startGameAfterCountdown();
+}
+
 function startCountdown() {
+  const owner = roundId;
   let countdownValue = 3;
   countdownNumber.textContent = String(countdownValue);
   showScreen("countdown");
   soundEffects.play("countdown");
 
   const tick = () => {
+    if (owner !== roundId || currentScreen !== 'countdown' || countdownTimeoutId === null) return;
     countdownValue -= 1;
 
     if (countdownValue <= 0) {
       countdownTimeoutId = null;
-      startGameAfterCountdown();
+      waitingRound = owner;
+      showFirstQuestionWhenVisible();
       return;
     }
 
@@ -886,9 +900,19 @@ soundToggle.addEventListener('click', () => {
 
 // Unlock directly from trusted interaction, with no dependency in game timing.
 for (const name of ['pointerdown', 'keydown', 'click']) document.addEventListener(name, event => { if (!event.target.closest('#sound-toggle, #sound-volume')) void soundEffects.unlock(); }, {capture:true});
-document.addEventListener('visibilitychange', () => soundEffects.handleVisibility(document.hidden));
-window.addEventListener('pagehide', () => soundEffects.handleVisibility(true));
-window.addEventListener('pageshow', () => soundEffects.handleVisibility(document.hidden));
+document.addEventListener('visibilitychange', () => {
+  soundEffects.handleVisibility(document.hidden);
+  showFirstQuestionWhenVisible();
+});
+window.addEventListener('pagehide', () => {
+  pageAway = true;
+  soundEffects.handleVisibility(true);
+});
+window.addEventListener('pageshow', () => {
+  pageAway = false;
+  soundEffects.handleVisibility(document.hidden);
+  showFirstQuestionWhenVisible();
+});
 document.addEventListener('click', event => {
   const button = event.target.closest('button, a');
   if (!button || button.disabled || button.classList.contains('color-button') || ['sound-toggle','retire-button'].includes(button.id)) return;
